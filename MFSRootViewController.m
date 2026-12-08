@@ -93,17 +93,8 @@
 	return reachable;
 }
 
-- (void)downloadAppShortcut:(PSSpecifier*)specifier
+- (void)fetchLookupMetadataForURL:(NSURL *)url completion:(void (^)(long long trackId, NSString *minOS, NSString *latestVersion))completion
 {
-	if (![self isNetworkReachable])
-	{
-		[self showAlert:@"No Internet" message:@"Please check your internet connection and try again."];
-		return;
-	}
-	NSURL* bundleURL = [specifier propertyForKey:@"bundleURL"];
-	NSDictionary* infoPlist = [NSDictionary dictionaryWithContentsOfFile:[bundleURL.path stringByAppendingPathComponent:@"Info.plist"]];
-	NSString* bundleId = infoPlist[@"CFBundleIdentifier"];
-	NSURL* url = [NSURL URLWithString:[NSString stringWithFormat:@"https://itunes.apple.com/lookup?bundleId=%@&limit=1&media=software", bundleId]];
 	NSURLRequest* request = [NSURLRequest requestWithURL:url];
 	NSURLSessionDataTask* task = [[NSURLSession sharedSession] dataTaskWithRequest:request completionHandler:^(NSData* data, NSURLResponse* response, NSError* error)
 	{
@@ -135,9 +126,32 @@
 			return;
 		}
 		NSDictionary* app = results[0];
-		[self getAllAppVersionIdsAndPrompt:[app[@"trackId"] longLongValue]];
+		long long trackId = [app[@"trackId"] longLongValue];
+		NSString* minOS = [app[@"minimumOsVersion"] isKindOfClass:[NSString class]] ? app[@"minimumOsVersion"] : nil;
+		NSString* latestVer = [app[@"version"] isKindOfClass:[NSString class]] ? app[@"version"] : nil;
+		if (completion)
+		{
+			completion(trackId, minOS, latestVer);
+		}
 	}];
 	[task resume];
+}
+
+- (void)downloadAppShortcut:(PSSpecifier*)specifier
+{
+	if (![self isNetworkReachable])
+	{
+		[self showAlert:@"No Internet" message:@"Please check your internet connection and try again."];
+		return;
+	}
+	NSURL* bundleURL = [specifier propertyForKey:@"bundleURL"];
+	NSDictionary* infoPlist = [NSDictionary dictionaryWithContentsOfFile:[bundleURL.path stringByAppendingPathComponent:@"Info.plist"]];
+	NSString* bundleId = infoPlist[@"CFBundleIdentifier"];
+	NSURL* url = [NSURL URLWithString:[NSString stringWithFormat:@"https://itunes.apple.com/lookup?bundleId=%@&limit=1&media=software", bundleId]];
+	[self fetchLookupMetadataForURL:url completion:^(long long trackId, NSString *minOS, NSString *latestVersion)
+	{
+		[self getAllAppVersionIdsAndPrompt:trackId minimumOSVersion:minOS latestAppVersion:latestVersion];
+	}];
 }
 
 - (NSString*)getAboutText
@@ -191,6 +205,8 @@
 }
 
 - (void)getAllAppVersionIdsFromServer:(long long)appId
+					 minimumOSVersion:(nullable NSString *)minOS
+					 latestAppVersion:(nullable NSString *)latestVersion
 {
 	if (![self isNetworkReachable])
 	{
@@ -235,6 +251,8 @@
 			{
 				[self downloadAppWithAppId:appId versionId:[selectedVersion[@"external_identifier"] longLongValue]];
 			}];
+			picker.minimumOSVersion = minOS;
+			picker.latestAppVersion = latestVersion;
 			UINavigationController* nav = [[UINavigationController alloc] initWithRootViewController:picker];
 			nav.modalPresentationStyle = UIModalPresentationFormSheet;
 			if (@available(iOS 15.0, *))
@@ -281,13 +299,15 @@
 }
 
 - (void)getAllAppVersionIdsAndPrompt:(long long)appId
+				   minimumOSVersion:(nullable NSString *)minOS
+				   latestAppVersion:(nullable NSString *)latestVersion
 {
 	dispatch_async(dispatch_get_main_queue(), ^
 	{
 		UIAlertController* promptAlert = [UIAlertController alertControllerWithTitle:@"Version Selection" message:@"Choose how to select the app version to download." preferredStyle:UIAlertControllerStyleAlert];
 		UIAlertAction* serverAction = [UIAlertAction actionWithTitle:@"Browse Version List" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action)
 		{
-			[self getAllAppVersionIdsFromServer:appId];
+			[self getAllAppVersionIdsFromServer:appId minimumOSVersion:minOS latestAppVersion:latestVersion];
 		}];
 		[promptAlert addAction:serverAction];
 		UIAlertAction* manualAction = [UIAlertAction actionWithTitle:@"Enter Version ID Manually" style:UIAlertActionStyleDefault handler:^(UIAlertAction* action)
@@ -368,10 +388,12 @@
 		[self showAlert:@"Error" message:@"Invalid link"];
 		return;
 	}
-	dispatch_async(dispatch_get_main_queue(), ^
+	long long trackId = [targetAppIdParsed longLongValue];
+	NSURL* lookupURL = [NSURL URLWithString:[NSString stringWithFormat:@"https://itunes.apple.com/lookup?id=%lld&media=software", trackId]];
+	[self fetchLookupMetadataForURL:lookupURL completion:^(long long fetchedId, NSString *minOS, NSString *latestVersion)
 	{
-		[self getAllAppVersionIdsAndPrompt:[targetAppIdParsed longLongValue]];
-	});
+		[self getAllAppVersionIdsAndPrompt:fetchedId minimumOSVersion:minOS latestAppVersion:latestVersion];
+	}];
 }
 
 - (void)downloadApp
