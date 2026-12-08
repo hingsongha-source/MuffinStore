@@ -25,8 +25,7 @@
 {
 	[super viewDidLoad];
 	self.title = @"Select Version";
-	[self.tableView registerClass:[UITableViewCell class]
-		   forCellReuseIdentifier:@"VersionCell"];
+
 	UIBarButtonItem *cancelButton = [[UIBarButtonItem alloc]
 		initWithBarButtonSystemItem:UIBarButtonSystemItemCancel
 							 target:self
@@ -37,7 +36,7 @@
 		[[UISearchController alloc] initWithSearchResultsController:nil];
 	self.searchController.searchResultsUpdater = self;
 	self.searchController.obscuresBackgroundDuringPresentation = NO;
-	self.searchController.searchBar.placeholder = @"Search versions";
+	self.searchController.searchBar.placeholder = @"Search versions or builds";
 
 	self.navigationItem.searchController = self.searchController;
 	self.navigationItem.hidesSearchBarWhenScrolling = NO;
@@ -99,15 +98,48 @@
 - (UITableViewCell *)tableView:(UITableView *)tableView
 		 cellForRowAtIndexPath:(NSIndexPath *)indexPath
 {
-
-	UITableViewCell *cell =
-		[tableView dequeueReusableCellWithIdentifier:@"VersionCell"
-										forIndexPath:indexPath];
+	static NSString *cellId = @"VersionSubtitleCell";
+	UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:cellId];
+	if (!cell)
+	{
+		cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
+									  reuseIdentifier:cellId];
+	}
 
 	NSDictionary *version = self.filteredVersions[indexPath.row];
-	cell.textLabel.text = version[@"bundle_version"];
+
+	id rawBundle = version[@"bundle_version"];
+	NSString *bundleVersion =
+		([rawBundle isKindOfClass:[NSString class]] && ((NSString *)rawBundle).length > 0)
+			? rawBundle
+			: @"Unknown Version";
+
+	id rawBuild = version[@"external_identifier"];
+	NSString *buildStr = nil;
+	if ([rawBuild isKindOfClass:[NSNumber class]])
+	{
+		buildStr = [NSString stringWithFormat:@"Build %@", rawBuild];
+	}
+	else if ([rawBuild isKindOfClass:[NSString class]] && ((NSString *)rawBuild).length > 0)
+	{
+		buildStr = [((NSString *)rawBuild) hasPrefix:@"Build "]
+			? rawBuild
+			: [NSString stringWithFormat:@"Build %@", rawBuild];
+	}
+	else
+	{
+		buildStr = @"Build ID unavailable";
+	}
+
+	cell.textLabel.text = bundleVersion;
 	cell.textLabel.font =
-		[UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightRegular];
+		[UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightMedium];
+
+	cell.detailTextLabel.text = buildStr;
+	cell.detailTextLabel.font =
+		[UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightRegular];
+	cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+
 	cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
 	return cell;
 }
