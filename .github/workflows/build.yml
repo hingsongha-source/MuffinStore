@@ -8,23 +8,19 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15
-    
+    runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
       - name: Setup theos
         uses: Randomblock1/theos-action@v1
 
-      - name: Switch Xcode version
-        run: |
-          sudo xcode-select -s /Applications/Xcode_16.2.0.app/Contents/Developer
-
       - name: Build and Package MuffinStore
         run: |
           cd $GITHUB_WORKSPACE
-          FINALPACKAGE=1 gmake clean package
+          FINALPACKAGE=1 make clean package
           mkdir -p ./output
           mv ./packages/*.ipa ./output/MuffinStore-$(git rev-parse --short HEAD).ipa
 
