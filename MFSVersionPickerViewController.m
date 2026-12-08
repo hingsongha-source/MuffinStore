@@ -48,6 +48,44 @@
 	[self dismissViewControllerAnimated:YES completion:nil];
 }
 
+- (NSString *)rawBuildIDFromDictionary:(NSDictionary *)version
+{
+	id rawBuild = version[@"external_identifier"];
+	if ([rawBuild isKindOfClass:[NSNumber class]])
+	{
+		return [rawBuild stringValue];
+	}
+	if ([rawBuild isKindOfClass:[NSString class]] && ((NSString *)rawBuild).length > 0)
+	{
+		NSString *str = (NSString *)rawBuild;
+		if ([str hasPrefix:@"Build "])
+		{
+			return [str substringFromIndex:6];
+		}
+		return str;
+	}
+	return nil;
+}
+
+- (NSString *)optionalDateFromDictionary:(NSDictionary *)version
+{
+	NSArray *dateKeys = @[ @"created_at", @"release_date", @"date", @"updated_at" ];
+	for (NSString *key in dateKeys)
+	{
+		id val = version[key];
+		if ([val isKindOfClass:[NSString class]] && ((NSString *)val).length > 0)
+		{
+			NSString *dateStr = (NSString *)val;
+			if (dateStr.length >= 10)
+			{
+				return [dateStr substringToIndex:10];
+			}
+			return dateStr;
+		}
+	}
+	return nil;
+}
+
 - (void)updateSearchResultsForSearchController:
 	(UISearchController *)searchController
 {
@@ -69,10 +107,11 @@
 			stringWithFormat:@"%@", version[@"bundle_version"] ?: @""];
 		NSString *externalIdentifier = [NSString
 			stringWithFormat:@"%@", version[@"external_identifier"] ?: @""];
+		NSString *dateStr = [self optionalDateFromDictionary:version] ?: @"";
 
 		NSString *haystack =
-			[[NSString stringWithFormat:@"%@ %@", bundleVersion,
-										externalIdentifier] lowercaseString];
+			[[NSString stringWithFormat:@"%@ %@ %@", bundleVersion,
+										externalIdentifier, dateStr] lowercaseString];
 
 		if ([haystack containsString:needle])
 		{
@@ -114,34 +153,78 @@
 			? rawBundle
 			: @"Unknown Version";
 
-	id rawBuild = version[@"external_identifier"];
-	NSString *buildStr = nil;
-	if ([rawBuild isKindOfClass:[NSNumber class]])
+	NSString *rawBuildID = [self rawBuildIDFromDictionary:version];
+	NSString *dateStr = [self optionalDateFromDictionary:version];
+
+	NSString *subtitle = rawBuildID
+		? [NSString stringWithFormat:@"Build %@", rawBuildID]
+		: @"Build ID unavailable";
+
+	if (dateStr.length > 0)
 	{
-		buildStr = [NSString stringWithFormat:@"Build %@", rawBuild];
-	}
-	else if ([rawBuild isKindOfClass:[NSString class]] && ((NSString *)rawBuild).length > 0)
-	{
-		buildStr = [((NSString *)rawBuild) hasPrefix:@"Build "]
-			? rawBuild
-			: [NSString stringWithFormat:@"Build %@", rawBuild];
-	}
-	else
-	{
-		buildStr = @"Build ID unavailable";
+		subtitle = [NSString stringWithFormat:@"%@ • %@", subtitle, dateStr];
 	}
 
 	cell.textLabel.text = bundleVersion;
 	cell.textLabel.font =
 		[UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightMedium];
 
-	cell.detailTextLabel.text = buildStr;
+	cell.detailTextLabel.text = subtitle;
 	cell.detailTextLabel.font =
 		[UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightRegular];
 	cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
 
-	cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+	if (rawBuildID.length > 0)
+	{
+		UIButton *copyButton = [UIButton buttonWithType:UIButtonTypeSystem];
+		copyButton.tag = indexPath.row;
+		[copyButton setTitle:@"Copy" forState:UIControlStateNormal];
+		copyButton.titleLabel.font =
+			[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+		copyButton.backgroundColor = [UIColor secondarySystemFillColor];
+		copyButton.layer.cornerRadius = 8.0;
+		copyButton.frame = CGRectMake(0, 0, 64, 30);
+		[copyButton addTarget:self
+					   action:@selector(copyBuildTapped:)
+			 forControlEvents:UIControlEventTouchUpInside];
+		cell.accessoryView = copyButton;
+	}
+	else
+	{
+		cell.accessoryView = nil;
+		cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+	}
+
 	return cell;
+}
+
+- (void)copyBuildTapped:(UIButton *)sender
+{
+	NSInteger row = sender.tag;
+	if (row < 0 || row >= (NSInteger)self.filteredVersions.count)
+	{
+		return;
+	}
+
+	NSDictionary *version = self.filteredVersions[row];
+	NSString *rawBuildID = [self rawBuildIDFromDictionary:version];
+	if (rawBuildID.length == 0)
+	{
+		return;
+	}
+
+	[UIPasteboard generalPasteboard].string = rawBuildID;
+
+	UINotificationFeedbackGenerator *feedback =
+		[[UINotificationFeedbackGenerator alloc] init];
+	[feedback notificationOccurred:UINotificationFeedbackTypeSuccess];
+
+	[sender setTitle:@"Copied" forState:UIControlStateNormal];
+	dispatch_after(
+		dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+		dispatch_get_main_queue(), ^{
+		  [sender setTitle:@"Copy" forState:UIControlStateNormal];
+		});
 }
 
 - (void)tableView:(UITableView *)tableView
@@ -161,16 +244,50 @@
 - (NSString *)tableView:(UITableView *)tableView
 	titleForHeaderInSection:(NSInteger)section
 {
+	NSString *countPart = nil;
 	if (self.searchController.searchBar.text.length > 0)
 	{
-		return [NSString
+		countPart = [NSString
 			stringWithFormat:@"%lu of %lu versions",
 							 (unsigned long)self.filteredVersions.count,
 							 (unsigned long)self.versions.count];
 	}
-
-	return [NSString stringWithFormat:@"%lu versions available",
+	else
+	{
+		countPart = [NSString stringWithFormat:@"%lu versions available",
 									  (unsigned long)self.versions.count];
+	}
+
+	NSMutableArray *notes = [NSMutableArray array];
+	if (self.minimumOSVersion.length > 0)
+	{
+		if (self.latestAppVersion.length > 0)
+		{
+			[notes addObject:[NSString stringWithFormat:@"Latest (%@) requires iOS %@+",
+													  self.latestAppVersion,
+													  self.minimumOSVersion]];
+		}
+		else
+		{
+			[notes addObject:[NSString stringWithFormat:@"Latest requires iOS %@+",
+													  self.minimumOSVersion]];
+		}
+	}
+
+	NSString *deviceOS = [UIDevice currentDevice].systemVersion;
+	if (deviceOS.length > 0)
+	{
+		[notes addObject:[NSString stringWithFormat:@"Device iOS %@", deviceOS]];
+	}
+
+	if (notes.count > 0)
+	{
+		return [NSString stringWithFormat:@"%@ • %@",
+										countPart,
+										[notes componentsJoinedByString:@" • "]];
+	}
+
+	return countPart;
 }
 
 @end
